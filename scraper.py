@@ -1,63 +1,64 @@
 import streamlit as st
-import requests
-from bs4 import BeautifulSoup
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.by import By
+from selenium.webdriver.chrome.options import Options
+from webdriver_manager.chrome import ChromeDriverManager
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
-from PIL import Image
 import time
 
-# Load logo
-logo = Image.open("C:\\Coding\\visiting-card-scraper\\scraper.png")  # Optional, use your branding here
 st.set_page_config(page_title="Visiting Card Scraper", page_icon="📇")
-
-st.image(logo, width=200)
-st.title("🧠 Visiting Card Scraper Tool")
-st.write("Scrape and tag business data from IndiaMart and save to Google Sheets with one click.")
+st.title("📇 YellowPages Visiting Card Scraper Tool")
+st.write("Scrapes business listings (Name, Phone, City) from YellowPages.in and saves to Google Sheet.")
 
 # Google Sheets Setup
 scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
 creds = ServiceAccountCredentials.from_json_keyfile_name("creds.json", scope)
 client = gspread.authorize(creds)
-sheet = client.open("Visiting Card Data").sheet1
+sheet = client.open_by_url("https://docs.google.com/spreadsheets/d/17Wy_E2mYFfsXBI2RL4V6shS0pUsP7lrUgVTdr2p3fng/edit?usp=sharing").sheet1
 
-# User Inputs
-category = st.text_input("Enter Business Category (e.g., Cybersecurity)", "Cybersecurity")
-city = st.text_input("Enter City (e.g., Mumbai)", "Mumbai")
-start_btn = st.button("Scrape & Save")
-
-# Header Setup
+# Header check
 headers = sheet.row_values(1)
-if not headers or headers != ["Name", "Company", "Phone", "Email", "Category", "Location", "Tags"]:
-    sheet.insert_row(["Name", "Company", "Phone", "Email", "Category", "Location", "Tags"], 1)
+if not headers or headers != ["Name", "Phone", "City", "Category", "Tags"]:
+    sheet.insert_row(["Name", "Phone", "City", "Category", "Tags"], 1)
 
-if start_btn:
-    st.info("Scraping started... please wait.")
-    url = f"https://dir.indiamart.com/search.mp?ss={category}&cq={city}"
-    headers = {'User-Agent': 'Mozilla/5.0'}
+# User input
+category = st.text_input("Enter Business Category", "Cybersecurity")
+city = st.text_input("Enter City", "Mumbai")
+go = st.button("Scrape & Save to Google Sheet")
+
+if go:
+    st.info("Launching browser and scraping...")
+    options = Options()
+    options.add_argument("--headless")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--window-size=1920,1080")
+    driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
 
     try:
-        res = requests.get(url, headers=headers)
-        soup = BeautifulSoup(res.text, 'html.parser')
+        url = f"https://www.yellowpages.in/search?query={category}+{city}"
+        driver.get(url)
+        time.sleep(5)
 
-        cards = soup.find_all("div", class_="r-cl")
+        listings = driver.find_elements(By.CLASS_NAME, "ypgListing")
         count = 0
 
-        for card in cards:
+        for listing in listings:
             try:
-                name = card.find("a", class_="cmpname").text.strip()
-                company = name
-                phone = ""
-                email = ""
-                tag = f"{category}, {city}"
-
-                sheet.append_row([name, company, phone, email, category, city, tag])
+                name = listing.find_element(By.CLASS_NAME, "ypgListingTitle").text.strip()
+                phone = listing.find_element(By.CLASS_NAME, "callYpg").text.strip()
+                location = listing.find_element(By.CLASS_NAME, "listingLocation").text.strip()
+                tags = f"{category}, {city}"
+                sheet.append_row([name, phone, location, category, tags])
                 count += 1
                 time.sleep(1)
-            except Exception as e:
+            except:
                 continue
 
-        st.success(f"✅ Done! {count} entries added to Google Sheet.")
-        st.link_button("📄 View Google Sheet", "https://docs.google.com/spreadsheets/d/17Wy_E2mYFfsXBI2RL4V6shS0pUsP7lrUgVTdr2p3fng/edit?usp=sharing")  # Add your real link
-
+        driver.quit()
+        st.success(f"✅ Done! {count} entries added.")
+        st.link_button("📄 View Google Sheet", "https://docs.google.com/spreadsheets/d/17Wy_E2mYFfsXBI2RL4V6shS0pUsP7lrUgVTdr2p3fng/edit?usp=sharing")
     except Exception as e:
-        st.error(f"Something went wrong: {e}")
+        driver.quit()
+        st.error(f"Error: {e}")
